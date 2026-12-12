@@ -1,174 +1,198 @@
-// Lumen Maze — a little robot, a lamp, and a golden door.
-// Three seeded mazes. Explore to light the map, gather light shards,
-// and reach the EXIT before the clock eats your bonus.
+// Lumen Maze
+// ----------
+// Lumen is a small teal robot with a lamp on its antenna. It wakes at the
+// north-west corner of each maze and has to reach the golden EXIT door.
+// Walking lights up the ground around it, light shards are worth pocketing,
+// and every run is timed and step-counted. Three seeded mazes, increasing
+// in size; everything is drawn and sounded locally, no assets, no network.
 
+// Level table: grid size, generation seed, shard count, par time in seconds.
 const LEVELS = [
-  { cols: 15, rows: 15, seed: 20261212, shards: 5, parSeconds: 75 },
-  { cols: 21, rows: 21, seed: 77031, shards: 8, parSeconds: 120 },
-  { cols: 27, rows: 27, seed: 424242, shards: 11, parSeconds: 180 },
+  { cols: 15, rows: 15, seed: 20261212, shards: 5, par: 75 },
+  { cols: 21, rows: 21, seed: 77031, shards: 8, par: 120 },
+  { cols: 27, rows: 27, seed: 424242, shards: 11, par: 180 },
 ];
 
-const DIRS = {
-  up: { dx: 0, dy: -1, wall: 0 },
-  right: { dx: 1, dy: 0, wall: 1 },
-  down: { dx: 0, dy: 1, wall: 2 },
-  left: { dx: -1, dy: 0, wall: 3 },
+// Walls are stored as a bitmask per cell: 1 north, 2 east, 4 south, 8 west.
+const HEADINGS = {
+  up: { dx: 0, dy: -1, bit: 1, flip: 4 },
+  right: { dx: 1, dy: 0, bit: 2, flip: 8 },
+  down: { dx: 0, dy: 1, bit: 4, flip: 1 },
+  left: { dx: -1, dy: 0, bit: 8, flip: 2 },
 };
-const OPPOSITE = [2, 3, 0, 1];
+const HEADING_LIST = Object.values(HEADINGS);
 
-// Small deterministic PRNG so every run of a level is the same maze.
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function next() {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+const STEP_MS = 130; // one cell of travel takes this long
+const POINTS_PER_NEW_CELL = 10;
+const POINTS_PER_SHARD = 50;
+const POINTS_CLEAR = 100;
+const POINTS_PER_SECOND_UNDER_PAR = 5;
+
+// Deterministic pseudo-random source (xorshift32) so a level's maze is
+// identical on every visit.
+function seededRandom(seed) {
+  let state = (seed >>> 0) || 1;
+  return function roll() {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    return state / 4294967296;
   };
 }
 
-// Carve a perfect maze with an iterative depth-first walk.
-// Each cell keeps four walls: [north, east, south, west].
-function carveMaze(cols, rows, rand) {
-  const cells = [];
+// Build a perfect maze with an explicit stack (depth-first carving), then
+// punch a handful of extra openings so routes can loop instead of always
+// ending in dead ends. Returns a rows-of-cells grid; each cell is a bitmask.
+function generateMaze(cols, rows, roll) {
+  const grid = [];
+  const seen = [];
   for (let y = 0; y < rows; y += 1) {
-    const row = [];
-    for (let x = 0; x < cols; x += 1) {
-      row.push({ x, y, walls: [true, true, true, true], visited: false });
-    }
-    cells.push(row);
+    grid.push(new Array(cols).fill(15));
+    seen.push(new Array(cols).fill(false));
   }
-  const stack = [cells[0][0]];
-  cells[0][0].visited = true;
-  while (stack.length > 0) {
-    const cur = stack[stack.length - 1];
-    const options = [];
-    for (const dir of Object.values(DIRS)) {
-      const nx = cur.x + dir.dx;
-      const ny = cur.y + dir.dy;
-      if (nx >= 0 && ny >= 0 && nx < cols && ny < rows && !cells[ny][nx].visited) {
-        options.push({ dir, cell: cells[ny][nx] });
+  const trail = [{ x: 0, y: 0 }];
+  seen[0][0] = true;
+  while (trail.length > 0) {
+    const here = trail[trail.length - 1];
+    const choices = [];
+    for (const h of HEADING_LIST) {
+      const nx = here.x + h.dx;
+      const ny = here.y + h.dy;
+      if (nx >= 0 && ny >= 0 && nx < cols && ny < rows && !seen[ny][nx]) {
+        choices.push({ h, nx, ny });
       }
     }
-    if (options.length === 0) {
-      stack.pop();
+    if (choices.length === 0) {
+      trail.pop();
       continue;
     }
-    const pick = options[Math.floor(rand() * options.length)];
-    cur.walls[pick.dir.wall] = false;
-    pick.cell.walls[OPPOSITE[pick.dir.wall]] = false;
-    pick.cell.visited = true;
-    stack.push(pick.cell);
+    const chosen = choices[Math.floor(roll() * choices.length)];
+    grid[here.y][here.x] &= ~chosen.h.bit;
+    grid[chosen.ny][chosen.nx] &= ~chosen.h.flip;
+    seen[chosen.ny][chosen.nx] = true;
+    trail.push({ x: chosen.nx, y: chosen.ny });
   }
-  // Knock out a few extra walls so the maze has loops, not only dead ends.
-  const loops = Math.floor(cols * rows * 0.04);
-  for (let i = 0; i < loops; i += 1) {
-    const x = Math.floor(rand() * cols);
-    const y = Math.floor(rand() * rows);
-    const dir = Object.values(DIRS)[Math.floor(rand() * 4)];
-    const nx = x + dir.dx;
-    const ny = y + dir.dy;
+  // Extra openings for loops: roughly one per twenty-five cells.
+  const extra = Math.floor((cols * rows) / 25);
+  for (let i = 0; i < extra; i += 1) {
+    const x = Math.floor(roll() * cols);
+    const y = Math.floor(roll() * rows);
+    const h = HEADING_LIST[Math.floor(roll() * 4)];
+    const nx = x + h.dx;
+    const ny = y + h.dy;
     if (nx >= 0 && ny >= 0 && nx < cols && ny < rows) {
-      cells[y][x].walls[dir.wall] = false;
-      cells[ny][nx].walls[OPPOSITE[dir.wall]] = false;
+      grid[y][x] &= ~h.bit;
+      grid[ny][nx] &= ~h.flip;
     }
   }
-  return cells;
+  return grid;
 }
 
-// Breadth-first distances from a cell, used for exit placement and click-to-walk.
-function distancesFrom(cells, sx, sy) {
-  const rows = cells.length;
-  const cols = cells[0].length;
-  const dist = Array.from({ length: rows }, () => Array(cols).fill(-1));
-  const queue = [{ x: sx, y: sy }];
-  dist[sy][sx] = 0;
-  for (let head = 0; head < queue.length; head += 1) {
-    const cur = queue[head];
-    for (const dir of Object.values(DIRS)) {
-      if (cells[cur.y][cur.x].walls[dir.wall]) continue;
-      const nx = cur.x + dir.dx;
-      const ny = cur.y + dir.dy;
-      if (dist[ny][nx] === -1) {
-        dist[ny][nx] = dist[cur.y][cur.x] + 1;
-        queue.push({ x: nx, y: ny });
-      }
+// Breadth-first sweep: distance (in steps) from one cell to every other,
+// -1 where unreachable. Drives both EXIT placement and click-to-walk.
+function sweepDistances(grid, fromX, fromY) {
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const dist = [];
+  for (let y = 0; y < rows; y += 1) dist.push(new Array(cols).fill(-1));
+  const frontier = [{ x: fromX, y: fromY }];
+  dist[fromY][fromX] = 0;
+  for (let head = 0; head < frontier.length; head += 1) {
+    const cur = frontier[head];
+    for (const h of HEADING_LIST) {
+      if (grid[cur.y][cur.x] & h.bit) continue; // wall in the way
+      const nx = cur.x + h.dx;
+      const ny = cur.y + h.dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      if (dist[ny][nx] !== -1) continue;
+      dist[ny][nx] = dist[cur.y][cur.x] + 1;
+      frontier.push({ x: nx, y: ny });
     }
   }
   return dist;
 }
 
-function pathTo(cells, sx, sy, tx, ty) {
-  const dist = distancesFrom(cells, tx, ty);
+// Shortest walkable route from (sx, sy) to (tx, ty) as a list of cells to
+// step onto, in order. Empty when already there or unreachable. Computed by
+// sweeping out from the target and then walking downhill in distance.
+function pathTo(grid, sx, sy, tx, ty) {
+  const dist = sweepDistances(grid, tx, ty);
   if (dist[sy][sx] < 0) return [];
-  const path = [];
+  const route = [];
   let x = sx;
   let y = sy;
   while (x !== tx || y !== ty) {
-    let stepped = false;
-    for (const dir of Object.values(DIRS)) {
-      if (cells[y][x].walls[dir.wall]) continue;
-      const nx = x + dir.dx;
-      const ny = y + dir.dy;
+    let advanced = false;
+    for (const h of HEADING_LIST) {
+      if (grid[y][x] & h.bit) continue;
+      const nx = x + h.dx;
+      const ny = y + h.dy;
+      if (nx < 0 || ny < 0 || nx >= grid[0].length || ny >= grid.length) continue;
       if (dist[ny][nx] === dist[y][x] - 1) {
-        path.push({ x: nx, y: ny });
+        route.push({ x: nx, y: ny });
         x = nx;
         y = ny;
-        stepped = true;
+        advanced = true;
         break;
       }
     }
-    if (!stepped) return [];
+    if (!advanced) return [];
   }
-  return path;
+  return route;
 }
 
-// Tiny WebAudio bleeps, synthesised on the fly — no audio files needed.
-const Sound = {
+// ---------------------------------------------------------------------------
+// Sound: short tones synthesised with WebAudio, so the game ships no audio.
+// ---------------------------------------------------------------------------
+const beeper = {
   ctx: null,
   muted: false,
-  ensure() {
+  wake() {
     if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) this.ctx = new AC();
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (Ctor) this.ctx = new Ctor();
     }
     if (this.ctx && this.ctx.state === "suspended") this.ctx.resume();
   },
-  tone(freq, dur, type = "sine", gain = 0.08, when = 0) {
+  tone(freq, seconds, shape = "sine", volume = 0.08, delay = 0) {
     if (this.muted) return;
-    this.ensure();
+    this.wake();
     if (!this.ctx) return;
-    const t0 = this.ctx.currentTime + when;
+    const start = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const amp = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t0);
-    amp.gain.setValueAtTime(gain, t0);
-    amp.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(amp).connect(this.ctx.destination);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.02);
+    osc.type = shape;
+    osc.frequency.setValueAtTime(freq, start);
+    amp.gain.setValueAtTime(volume, start);
+    amp.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+    osc.connect(amp);
+    amp.connect(this.ctx.destination);
+    osc.start(start);
+    osc.stop(start + seconds + 0.02);
   },
-  step() { this.tone(320, 0.05, "triangle", 0.03); },
-  bump() { this.tone(110, 0.09, "square", 0.05); },
-  shard() { this.tone(880, 0.12, "sine", 0.09); this.tone(1320, 0.16, "sine", 0.07, 0.07); },
-  clear() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.22, "triangle", 0.09, i * 0.11)); },
-  win() { [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, 0.3, "triangle", 0.09, i * 0.13)); },
+  footstep() { this.tone(300, 0.05, "triangle", 0.03); },
+  thud() { this.tone(105, 0.09, "square", 0.05); },
+  chime() { this.tone(880, 0.12, "sine", 0.09); this.tone(1318, 0.16, "sine", 0.07, 0.07); },
+  fanfare() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.22, "triangle", 0.09, i * 0.11)); },
+  triumph() { [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, 0.3, "triangle", 0.09, i * 0.13)); },
 };
 
-const board = document.getElementById("board");
-const bctx = board.getContext("2d");
-const mini = document.getElementById("minimap");
-const mctx = mini.getContext("2d");
-const el = {
+// ---------------------------------------------------------------------------
+// Page handles and run state.
+// ---------------------------------------------------------------------------
+const boardEl = document.getElementById("board");
+const boardCtx = boardEl.getContext("2d");
+const miniEl = document.getElementById("minimap");
+const miniCtx = miniEl.getContext("2d");
+const ui = {
   level: document.getElementById("hud-level"),
   time: document.getElementById("hud-time"),
   steps: document.getElementById("hud-steps"),
   shards: document.getElementById("hud-shards"),
   score: document.getElementById("hud-score"),
-  exploreFill: document.getElementById("explore-fill"),
-  explorePct: document.getElementById("explore-pct"),
+  fill: document.getElementById("explore-fill"),
+  pct: document.getElementById("explore-pct"),
   overlay: document.getElementById("overlay"),
   overlayTitle: document.getElementById("overlay-title"),
   overlayBody: document.getElementById("overlay-body"),
@@ -182,404 +206,403 @@ const game = {
   cells: [],
   cols: 0,
   rows: 0,
-  player: { x: 0, y: 0, px: 0, py: 0, facing: "right" },
+  player: { x: 0, y: 0, facing: "right" },
   exit: { x: 0, y: 0 },
-  shards: new Set(),
-  explored: new Set(),
-  queue: [],
-  anim: null,
+  shards: new Set(),       // "x,y" keys of shards still on the floor
+  explored: new Set(),     // "x,y" keys Lumen has lit up
+  queue: [],               // pending click-to-walk cells
+  anim: null,              // active step animation, or null
   steps: 0,
   score: 0,
-  levelScoreStart: 0,
+  scoreAtLevelStart: 0,
   shardsGot: 0,
   totalSteps: 0,
-  startedAt: 0,
-  elapsedBeforePause: 0,
+  clockStart: 0,
+  clockBankedMs: 0,
   paused: false,
   finished: false,
-  bumpFlash: 0,
+  bumpAt: -1000,
 };
 
-function key(x, y) { return `${x},${y}`; }
+function cellKey(x, y) {
+  return x + "," + y;
+}
+
+// Light the 3x3 block around a cell. Returns how many cells were new;
+// outside the opening reveal, new cells pay out points.
+function lightAround(cx, cy, opening = false) {
+  let fresh = 0;
+  for (let y = cy - 1; y <= cy + 1; y += 1) {
+    for (let x = cx - 1; x <= cx + 1; x += 1) {
+      if (x < 0 || y < 0 || x >= game.cols || y >= game.rows) continue;
+      const k = cellKey(x, y);
+      if (!game.explored.has(k)) {
+        game.explored.add(k);
+        fresh += 1;
+      }
+    }
+  }
+  if (!opening && fresh > 0) game.score += fresh * POINTS_PER_NEW_CELL;
+  return fresh;
+}
 
 function loadLevel(index) {
   const spec = LEVELS[index];
-  const rand = mulberry32(spec.seed);
+  const roll = seededRandom(spec.seed);
   game.levelIndex = index;
   game.cols = spec.cols;
   game.rows = spec.rows;
-  game.cells = carveMaze(spec.cols, spec.rows, rand);
-  game.player = { x: 0, y: 0, px: 0, py: 0, facing: "right" };
-  const dist = distancesFrom(game.cells, 0, 0);
-  let far = { x: spec.cols - 1, y: spec.rows - 1, d: -1 };
+  game.cells = generateMaze(spec.cols, spec.rows, roll);
+  game.player = { x: 0, y: 0, facing: "right" };
+
+  // EXIT goes on the cell farthest (by walking distance) from the start.
+  const dist = sweepDistances(game.cells, 0, 0);
+  let farthest = { x: spec.cols - 1, y: spec.rows - 1, d: -1 };
   for (let y = 0; y < spec.rows; y += 1) {
     for (let x = 0; x < spec.cols; x += 1) {
-      if (dist[y][x] > far.d) far = { x, y, d: dist[y][x] };
+      if (dist[y][x] > farthest.d) farthest = { x, y, d: dist[y][x] };
     }
   }
-  game.exit = { x: far.x, y: far.y };
+  game.exit = { x: farthest.x, y: farthest.y };
+
+  // Scatter shards on cells at least six steps from the start.
   game.shards = new Set();
-  let guard = 0;
-  while (game.shards.size < spec.shards && guard < 4000) {
-    guard += 1;
-    const x = Math.floor(rand() * spec.cols);
-    const y = Math.floor(rand() * spec.rows);
-    if ((x === 0 && y === 0) || (x === far.x && y === far.y)) continue;
-    if (dist[y][x] >= 6) game.shards.add(key(x, y));
+  let attempts = 0;
+  while (game.shards.size < spec.shards && attempts < 6000) {
+    attempts += 1;
+    const x = Math.floor(roll() * spec.cols);
+    const y = Math.floor(roll() * spec.rows);
+    if (x === 0 && y === 0) continue;
+    if (x === farthest.x && y === farthest.y) continue;
+    if (dist[y][x] >= 6) game.shards.add(cellKey(x, y));
   }
+
   game.explored = new Set();
   game.queue = [];
   game.anim = null;
   game.steps = 0;
   game.shardsGot = 0;
-  game.levelScoreStart = game.score;
+  game.scoreAtLevelStart = game.score;
   game.finished = false;
   game.paused = false;
-  game.elapsedBeforePause = 0;
-  game.startedAt = performance.now();
-  el.pauseBtn.textContent = "Pause";
-  el.overlay.classList.add("hidden");
-  revealAround(0, 0, true);
-  syncHud();
-  draw();
+  game.clockBankedMs = 0;
+  game.clockStart = performance.now();
+  ui.pauseBtn.textContent = "Pause";
+  ui.overlay.classList.add("hidden");
+  lightAround(0, 0, true);
+  refreshHud();
+  paint();
 }
 
-function revealAround(cx, cy, first = false) {
-  let fresh = 0;
-  for (let y = cy - 1; y <= cy + 1; y += 1) {
-    for (let x = cx - 1; x <= cx + 1; x += 1) {
-      if (x < 0 || y < 0 || x >= game.cols || y >= game.rows) continue;
-      if (!game.explored.has(key(x, y))) {
-        game.explored.add(key(x, y));
-        fresh += 1;
-      }
-    }
-  }
-  if (!first && fresh > 0) game.score += fresh * 10;
-  return fresh;
+function runSeconds() {
+  const live = game.paused || game.finished ? 0 : performance.now() - game.clockStart;
+  return (game.clockBankedMs + live) / 1000;
 }
 
-function elapsedSeconds() {
-  if (game.finished) return game.elapsedBeforePause / 1000;
-  const live = game.paused ? 0 : performance.now() - game.startedAt;
-  return (game.elapsedBeforePause + live) / 1000;
+function formatClock(totalSeconds) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds - minutes * 60;
+  return minutes + ":" + seconds.toFixed(1).padStart(4, "0");
 }
 
-function fmtTime(sec) {
-  const m = Math.floor(sec / 60);
-  const s = sec - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
-}
-
-function syncHud() {
-  el.level.textContent = `${game.levelIndex + 1} / ${LEVELS.length}`;
-  el.steps.textContent = String(game.steps);
-  el.shards.textContent = `${game.shardsGot} / ${game.shards.size + game.shardsGot}`;
-  el.score.textContent = String(game.score);
+function refreshHud() {
+  ui.level.textContent = (game.levelIndex + 1) + " / " + LEVELS.length;
+  ui.steps.textContent = String(game.steps);
+  ui.shards.textContent = game.shardsGot + " / " + (game.shards.size + game.shardsGot);
+  ui.score.textContent = String(game.score);
   const pct = Math.round((game.explored.size / (game.cols * game.rows)) * 100);
-  el.explorePct.textContent = `${pct}%`;
-  el.exploreFill.style.width = `${pct}%`;
+  ui.pct.textContent = pct + "%";
+  ui.fill.style.width = pct + "%";
 }
 
+// Attempt one step in a named direction. A step whose animation has already
+// run its full duration no longer blocks the next one.
 function tryStep(name) {
   if (game.paused || game.finished) return;
   if (game.anim && performance.now() - game.anim.t0 >= game.anim.dur) game.anim = null;
   if (game.anim) return;
-  const dir = DIRS[name];
-  const cell = game.cells[game.player.y][game.player.x];
+  const h = HEADINGS[name];
+  if (!h) return;
   game.player.facing = name;
-  if (cell.walls[dir.wall]) {
-    game.bumpFlash = performance.now();
-    Sound.bump();
-    draw();
+  if (game.cells[game.player.y][game.player.x] & h.bit) {
+    game.bumpAt = performance.now();
+    beeper.thud();
+    paint();
     return;
   }
-  startMove(game.player.x + dir.dx, game.player.y + dir.dy);
+  beginStep(game.player.x + h.dx, game.player.y + h.dy);
 }
 
-function startMove(nx, ny) {
-  game.anim = {
-    fromX: game.player.x,
-    fromY: game.player.y,
-    toX: nx,
-    toY: ny,
-    t0: performance.now(),
-    dur: 130,
-  };
+function beginStep(nx, ny) {
+  game.anim = { fromX: game.player.x, fromY: game.player.y, toX: nx, toY: ny, t0: performance.now(), dur: STEP_MS };
   game.player.x = nx;
   game.player.y = ny;
   game.steps += 1;
   game.totalSteps += 1;
-  Sound.step();
-  revealAround(nx, ny);
-  if (game.shards.has(key(nx, ny))) {
-    game.shards.delete(key(nx, ny));
+  beeper.footstep();
+  lightAround(nx, ny);
+  const k = cellKey(nx, ny);
+  if (game.shards.has(k)) {
+    game.shards.delete(k);
     game.shardsGot += 1;
-    game.score += 50;
-    Sound.shard();
+    game.score += POINTS_PER_SHARD;
+    beeper.chime();
   }
-  syncHud();
-  if (nx === game.exit.x && ny === game.exit.y) {
-    finishLevel();
-  }
+  refreshHud();
+  if (nx === game.exit.x && ny === game.exit.y) completeLevel();
 }
 
-function finishLevel() {
+function completeLevel() {
+  game.clockBankedMs += performance.now() - game.clockStart;
   game.finished = true;
-  game.elapsedBeforePause += performance.now() - game.startedAt;
-  const secs = elapsedSeconds();
-  const par = LEVELS[game.levelIndex].parSeconds;
-  const bonus = Math.max(0, Math.round((par - secs) * 5));
-  game.score += bonus + 100;
-  syncHud();
-  const last = game.levelIndex === LEVELS.length - 1;
-  if (last) {
-    Sound.win();
-    el.overlayTitle.textContent = "You made it home!";
-    el.overlayBody.textContent =
-      `Lumen cleared all ${LEVELS.length} mazes.\n` +
-      `Final score ${game.score} · total steps ${game.totalSteps}\n` +
-      `Last level: ${fmtTime(secs)} (time bonus +${bonus})`;
-    el.overlayBtn.textContent = "Play again";
+  const secs = runSeconds();
+  const par = LEVELS[game.levelIndex].par;
+  const timeBonus = Math.max(0, Math.round((par - secs) * POINTS_PER_SECOND_UNDER_PAR));
+  game.score += POINTS_CLEAR + timeBonus;
+  refreshHud();
+  const isFinal = game.levelIndex === LEVELS.length - 1;
+  if (isFinal) {
+    beeper.triumph();
+    ui.overlayTitle.textContent = "You made it home!";
+    ui.overlayBody.textContent =
+      "Lumen cleared all " + LEVELS.length + " mazes.\n" +
+      "Final score " + game.score + " · total steps " + game.totalSteps + "\n" +
+      "Last level: " + formatClock(secs) + " (time bonus +" + timeBonus + ")";
+    ui.overlayBtn.textContent = "Play again";
   } else {
-    Sound.clear();
-    el.overlayTitle.textContent = `Level ${game.levelIndex + 1} clear!`;
-    el.overlayBody.textContent =
-      `Time ${fmtTime(secs)} · steps ${game.steps} · shards ${game.shardsGot}\n` +
-      `Clear bonus +100 · time bonus +${bonus}\n` +
-      `Score so far: ${game.score}`;
-    el.overlayBtn.textContent = "Next level";
+    beeper.fanfare();
+    ui.overlayTitle.textContent = "Level " + (game.levelIndex + 1) + " clear!";
+    ui.overlayBody.textContent =
+      "Time " + formatClock(secs) + " · steps " + game.steps + " · shards " + game.shardsGot + "\n" +
+      "Clear bonus +" + POINTS_CLEAR + " · time bonus +" + timeBonus + "\n" +
+      "Score so far: " + game.score;
+    ui.overlayBtn.textContent = "Next level";
   }
-  el.overlay.classList.remove("hidden");
-  draw();
+  ui.overlay.classList.remove("hidden");
+  paint();
 }
 
-// ---------- drawing ----------
-
-function cellSize() {
-  return board.width / Math.max(game.cols, game.rows);
+// ---------------------------------------------------------------------------
+// Painting. The full maze is always faintly visible; explored ground and
+// its walls are drawn bright so progress reads at a glance.
+// ---------------------------------------------------------------------------
+function tileSize() {
+  return boardEl.width / Math.max(game.cols, game.rows);
 }
 
-function draw() {
-  const size = cellSize();
-  const w = board.width;
-  bctx.clearRect(0, 0, w, w);
-  bctx.fillStyle = "#0d1526";
-  bctx.fillRect(0, 0, w, w);
+function paint() {
+  const size = tileSize();
+  const w = boardEl.width;
+  boardCtx.clearRect(0, 0, w, w);
+  boardCtx.fillStyle = "#0d1526";
+  boardCtx.fillRect(0, 0, w, w);
 
-  // Corridor floors: dim where unexplored, warm where Lumen has been.
   for (let y = 0; y < game.rows; y += 1) {
     for (let x = 0; x < game.cols; x += 1) {
-      const seen = game.explored.has(key(x, y));
-      bctx.fillStyle = seen ? "#22335e" : "#141f38";
-      bctx.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+      boardCtx.fillStyle = game.explored.has(cellKey(x, y)) ? "#243763" : "#141f38";
+      boardCtx.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
     }
   }
 
-  // The golden EXIT door, always faintly glowing so the goal reads at a glance.
-  drawExit(size);
+  paintExit(size);
 
-  // Light shards.
-  for (const s of game.shards) {
-    const [x, y] = s.split(",").map(Number);
-    if (game.explored.has(s)) drawShard(x, y, size);
+  for (const k of game.shards) {
+    if (!game.explored.has(k)) continue;
+    const parts = k.split(",");
+    paintShard(Number(parts[0]), Number(parts[1]), size);
   }
 
-  // Walls: the whole maze is faintly visible, explored walls shine.
-  bctx.lineWidth = Math.max(2, size * 0.09);
-  bctx.lineCap = "round";
-  for (const pass of ["dim", "bright"]) {
-    bctx.strokeStyle = pass === "dim" ? "#2c406e" : "#7fa6ff";
-    bctx.beginPath();
+  boardCtx.lineWidth = Math.max(2, size * 0.09);
+  boardCtx.lineCap = "round";
+  for (const bright of [false, true]) {
+    boardCtx.strokeStyle = bright ? "#82a8ff" : "#2c406e";
+    boardCtx.beginPath();
     for (let y = 0; y < game.rows; y += 1) {
       for (let x = 0; x < game.cols; x += 1) {
-        const seen = game.explored.has(key(x, y));
-        if ((pass === "bright") !== seen) continue;
-        const cell = game.cells[y][x];
+        if (game.explored.has(cellKey(x, y)) !== bright) continue;
+        const mask = game.cells[y][x];
         const px = x * size;
         const py = y * size;
-        if (cell.walls[0]) { bctx.moveTo(px, py); bctx.lineTo(px + size, py); }
-        if (cell.walls[1]) { bctx.moveTo(px + size, py); bctx.lineTo(px + size, py + size); }
-        if (cell.walls[2]) { bctx.moveTo(px, py + size); bctx.lineTo(px + size, py + size); }
-        if (cell.walls[3]) { bctx.moveTo(px, py); bctx.lineTo(px, py + size); }
+        if (mask & 1) { boardCtx.moveTo(px, py); boardCtx.lineTo(px + size, py); }
+        if (mask & 2) { boardCtx.moveTo(px + size, py); boardCtx.lineTo(px + size, py + size); }
+        if (mask & 4) { boardCtx.moveTo(px, py + size); boardCtx.lineTo(px + size, py + size); }
+        if (mask & 8) { boardCtx.moveTo(px, py); boardCtx.lineTo(px, py + size); }
       }
     }
-    bctx.stroke();
+    boardCtx.stroke();
   }
 
-  // Lamp glow around the robot.
-  const pos = robotPixelPos(size);
-  const glow = bctx.createRadialGradient(pos.cx, pos.cy, size * 0.2, pos.cx, pos.cy, size * 2.6);
-  glow.addColorStop(0, "rgba(255, 200, 77, 0.20)");
-  glow.addColorStop(1, "rgba(255, 200, 77, 0)");
-  bctx.fillStyle = glow;
-  bctx.fillRect(0, 0, w, w);
+  const robot = robotCentre(size);
+  const halo = boardCtx.createRadialGradient(robot.cx, robot.cy, size * 0.2, robot.cx, robot.cy, size * 2.6);
+  halo.addColorStop(0, "rgba(255, 200, 77, 0.20)");
+  halo.addColorStop(1, "rgba(255, 200, 77, 0)");
+  boardCtx.fillStyle = halo;
+  boardCtx.fillRect(0, 0, w, w);
 
-  drawRobot(pos, size);
-  drawMinimap();
+  paintRobot(robot, size);
+  paintMinimap();
 }
 
-function drawExit(size) {
+function paintExit(size) {
   const px = game.exit.x * size;
   const py = game.exit.y * size;
-  const seen = game.explored.has(key(game.exit.x, game.exit.y));
+  const known = game.explored.has(cellKey(game.exit.x, game.exit.y));
   const pulse = 0.75 + 0.25 * Math.sin(performance.now() / 280);
-  bctx.save();
-  bctx.globalAlpha = seen ? 1 : 0.55 * pulse;
-  bctx.fillStyle = "#ffc84d";
-  bctx.shadowColor = "#ffc84d";
-  bctx.shadowBlur = seen ? 16 : 8;
+  boardCtx.save();
+  boardCtx.globalAlpha = known ? 1 : 0.55 * pulse;
+  boardCtx.fillStyle = "#ffc84d";
+  boardCtx.shadowColor = "#ffc84d";
+  boardCtx.shadowBlur = known ? 16 : 8;
   const inset = size * 0.16;
-  bctx.fillRect(px + inset, py + inset, size - inset * 2, size - inset * 2);
-  bctx.shadowBlur = 0;
-  bctx.fillStyle = "#231a02";
-  bctx.font = `700 ${Math.max(9, size * 0.3)}px "Segoe UI", Arial, sans-serif`;
-  bctx.textAlign = "center";
-  bctx.textBaseline = "middle";
-  bctx.fillText("EXIT", px + size / 2, py + size / 2);
-  bctx.restore();
+  boardCtx.fillRect(px + inset, py + inset, size - inset * 2, size - inset * 2);
+  boardCtx.shadowBlur = 0;
+  boardCtx.fillStyle = "#231a02";
+  boardCtx.font = "700 " + Math.max(9, size * 0.3) + 'px "Segoe UI", Arial, sans-serif';
+  boardCtx.textAlign = "center";
+  boardCtx.textBaseline = "middle";
+  boardCtx.fillText("EXIT", px + size / 2, py + size / 2);
+  boardCtx.restore();
 }
 
-function drawShard(x, y, size) {
+function paintShard(x, y, size) {
   const cx = x * size + size / 2;
-  const cy = y * size + size / 2;
+  const bob = Math.sin(performance.now() / 240 + x * 1.7 + y) * size * 0.04;
+  const cy = y * size + size / 2 + bob;
   const r = size * 0.2;
-  const bob = Math.sin(performance.now() / 240 + x + y) * size * 0.04;
-  bctx.save();
-  bctx.fillStyle = "#5ee7e0";
-  bctx.shadowColor = "#5ee7e0";
-  bctx.shadowBlur = 12;
-  bctx.beginPath();
-  bctx.moveTo(cx, cy - r + bob);
-  bctx.lineTo(cx + r * 0.7, cy + bob);
-  bctx.lineTo(cx, cy + r + bob);
-  bctx.lineTo(cx - r * 0.7, cy + bob);
-  bctx.closePath();
-  bctx.fill();
-  bctx.restore();
+  boardCtx.save();
+  boardCtx.fillStyle = "#5ee7e0";
+  boardCtx.shadowColor = "#5ee7e0";
+  boardCtx.shadowBlur = 12;
+  boardCtx.beginPath();
+  boardCtx.moveTo(cx, cy - r);
+  boardCtx.lineTo(cx + r * 0.7, cy);
+  boardCtx.lineTo(cx, cy + r);
+  boardCtx.lineTo(cx - r * 0.7, cy);
+  boardCtx.closePath();
+  boardCtx.fill();
+  boardCtx.restore();
 }
 
-function robotPixelPos(size) {
+// Where the robot's centre sits in pixels, easing between cells mid-step.
+function robotCentre(size) {
   let gx = game.player.x;
   let gy = game.player.y;
   if (game.anim) {
     const t = Math.min(1, (performance.now() - game.anim.t0) / game.anim.dur);
-    const ease = t * (2 - t);
-    gx = game.anim.fromX + (game.anim.toX - game.anim.fromX) * ease;
-    gy = game.anim.fromY + (game.anim.toY - game.anim.fromY) * ease;
+    const eased = t * (2 - t);
+    gx = game.anim.fromX + (game.anim.toX - game.anim.fromX) * eased;
+    gy = game.anim.fromY + (game.anim.toY - game.anim.fromY) * eased;
   }
   return { cx: gx * size + size / 2, cy: gy * size + size / 2 };
 }
 
-function drawRobot(pos, size) {
-  const bump = performance.now() - game.bumpFlash < 140;
+function paintRobot(centre, size) {
   const body = size * 0.62;
-  const half = body / 2;
-  const x = pos.cx - half;
-  const y = pos.cy - half + size * 0.06;
-  bctx.save();
-  if (bump) bctx.translate(Math.sin(performance.now() / 18) * 1.6, 0);
-  // Antenna with its little lamp.
-  bctx.strokeStyle = "#9db0d8";
-  bctx.lineWidth = Math.max(2, size * 0.05);
-  bctx.beginPath();
-  bctx.moveTo(pos.cx, y);
-  bctx.lineTo(pos.cx, y - size * 0.2);
-  bctx.stroke();
-  bctx.fillStyle = "#ffc84d";
-  bctx.shadowColor = "#ffc84d";
-  bctx.shadowBlur = 10;
-  bctx.beginPath();
-  bctx.arc(pos.cx, y - size * 0.24, size * 0.09, 0, Math.PI * 2);
-  bctx.fill();
-  bctx.shadowBlur = 0;
-  // Rounded-square head.
-  bctx.fillStyle = "#2ec4bd";
-  bctx.strokeStyle = "#0d5c58";
-  bctx.lineWidth = 2;
-  const r = size * 0.14;
-  bctx.beginPath();
-  bctx.roundRect(x, y, body, body * 0.92, r);
-  bctx.fill();
-  bctx.stroke();
-  // Eyes look toward the facing direction.
-  const look = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[game.player.facing];
-  const ex = look[0] * size * 0.05;
-  const ey = look[1] * size * 0.04;
-  bctx.fillStyle = "#0a1020";
-  for (const side of [-1, 1]) {
-    bctx.beginPath();
-    bctx.arc(pos.cx + side * size * 0.14 + ex, y + body * 0.42 + ey, size * 0.055, 0, Math.PI * 2);
-    bctx.fill();
+  const left = centre.cx - body / 2;
+  const top = centre.cy - body / 2 + size * 0.06;
+  boardCtx.save();
+  if (performance.now() - game.bumpAt < 140) {
+    boardCtx.translate(Math.sin(performance.now() / 18) * 1.6, 0);
   }
-  // Cheerful mouth.
-  bctx.strokeStyle = "#0a1020";
-  bctx.lineWidth = Math.max(1.5, size * 0.035);
-  bctx.beginPath();
-  bctx.arc(pos.cx + ex, y + body * 0.58 + ey, size * 0.11, 0.15 * Math.PI, 0.85 * Math.PI);
-  bctx.stroke();
-  bctx.restore();
+  // Antenna stalk and its gold lamp.
+  boardCtx.strokeStyle = "#9db0d8";
+  boardCtx.lineWidth = Math.max(2, size * 0.05);
+  boardCtx.beginPath();
+  boardCtx.moveTo(centre.cx, top);
+  boardCtx.lineTo(centre.cx, top - size * 0.2);
+  boardCtx.stroke();
+  boardCtx.fillStyle = "#ffc84d";
+  boardCtx.shadowColor = "#ffc84d";
+  boardCtx.shadowBlur = 10;
+  boardCtx.beginPath();
+  boardCtx.arc(centre.cx, top - size * 0.24, size * 0.09, 0, Math.PI * 2);
+  boardCtx.fill();
+  boardCtx.shadowBlur = 0;
+  // Rounded-square teal head.
+  boardCtx.fillStyle = "#2ec4bd";
+  boardCtx.strokeStyle = "#0d5c58";
+  boardCtx.lineWidth = 2;
+  boardCtx.beginPath();
+  boardCtx.roundRect(left, top, body, body * 0.92, size * 0.14);
+  boardCtx.fill();
+  boardCtx.stroke();
+  // Eyes and smile shift toward the heading.
+  const gaze = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[game.player.facing];
+  const gx = gaze[0] * size * 0.05;
+  const gy = gaze[1] * size * 0.04;
+  boardCtx.fillStyle = "#0a1020";
+  for (const side of [-1, 1]) {
+    boardCtx.beginPath();
+    boardCtx.arc(centre.cx + side * size * 0.14 + gx, top + body * 0.42 + gy, size * 0.055, 0, Math.PI * 2);
+    boardCtx.fill();
+  }
+  boardCtx.strokeStyle = "#0a1020";
+  boardCtx.lineWidth = Math.max(1.5, size * 0.035);
+  boardCtx.beginPath();
+  boardCtx.arc(centre.cx + gx, top + body * 0.58 + gy, size * 0.11, 0.15 * Math.PI, 0.85 * Math.PI);
+  boardCtx.stroke();
+  boardCtx.restore();
 }
 
-function drawMinimap() {
-  const size = mini.width / Math.max(game.cols, game.rows);
-  mctx.clearRect(0, 0, mini.width, mini.height);
-  mctx.fillStyle = "#0a1120";
-  mctx.fillRect(0, 0, mini.width, mini.height);
+function paintMinimap() {
+  const size = miniEl.width / Math.max(game.cols, game.rows);
+  miniCtx.clearRect(0, 0, miniEl.width, miniEl.height);
+  miniCtx.fillStyle = "#0a1120";
+  miniCtx.fillRect(0, 0, miniEl.width, miniEl.height);
+  miniCtx.fillStyle = "#33509c";
   for (let y = 0; y < game.rows; y += 1) {
     for (let x = 0; x < game.cols; x += 1) {
-      if (!game.explored.has(key(x, y))) continue;
-      mctx.fillStyle = "#33509c";
-      mctx.fillRect(x * size, y * size, size, size);
+      if (game.explored.has(cellKey(x, y))) miniCtx.fillRect(x * size, y * size, size, size);
     }
   }
-  mctx.fillStyle = "#ffc84d";
-  mctx.fillRect(game.exit.x * size, game.exit.y * size, size, size);
-  mctx.fillStyle = "#5ee7e0";
-  for (const s of game.shards) {
-    if (!game.explored.has(s)) continue;
-    const [x, y] = s.split(",").map(Number);
-    mctx.fillRect(x * size + size * 0.25, y * size + size * 0.25, size * 0.5, size * 0.5);
+  miniCtx.fillStyle = "#ffc84d";
+  miniCtx.fillRect(game.exit.x * size, game.exit.y * size, size, size);
+  miniCtx.fillStyle = "#5ee7e0";
+  for (const k of game.shards) {
+    if (!game.explored.has(k)) continue;
+    const parts = k.split(",");
+    miniCtx.fillRect(Number(parts[0]) * size + size * 0.25, Number(parts[1]) * size + size * 0.25, size * 0.5, size * 0.5);
   }
-  mctx.fillStyle = "#ffffff";
-  mctx.beginPath();
-  mctx.arc(game.player.x * size + size / 2, game.player.y * size + size / 2, Math.max(2.4, size * 0.32), 0, Math.PI * 2);
-  mctx.fill();
+  miniCtx.fillStyle = "#ffffff";
+  miniCtx.beginPath();
+  miniCtx.arc(game.player.x * size + size / 2, game.player.y * size + size / 2, Math.max(2.4, size * 0.32), 0, Math.PI * 2);
+  miniCtx.fill();
 }
 
-// ---------- input & loop ----------
-
-const KEYMAP = {
+// ---------------------------------------------------------------------------
+// Input wiring and the animation loop.
+// ---------------------------------------------------------------------------
+const KEY_HEADING = {
   ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
-  w: "up", s: "down", a: "left", d: "right",
-  W: "up", S: "down", A: "left", D: "right",
+  w: "up", a: "left", s: "down", d: "right",
+  W: "up", A: "left", S: "down", D: "right",
 };
 
 window.addEventListener("keydown", (ev) => {
-  const dir = KEYMAP[ev.key];
-  if (dir) {
+  const heading = KEY_HEADING[ev.key];
+  if (heading) {
     ev.preventDefault();
     game.queue = [];
-    tryStep(dir);
+    tryStep(heading);
     return;
   }
   if (ev.key === "r" || ev.key === "R") restartLevel();
-  if (ev.key === "p" || ev.key === "P") togglePause();
-  if (ev.key === "m" || ev.key === "M") toggleSound();
+  else if (ev.key === "p" || ev.key === "P") togglePause();
+  else if (ev.key === "m" || ev.key === "M") toggleSound();
 });
 
-board.addEventListener("click", (ev) => {
+boardEl.addEventListener("click", (ev) => {
   if (game.paused || game.finished) return;
-  const rect = board.getBoundingClientRect();
-  const size = cellSize() * (rect.width / board.width);
-  const tx = Math.floor((ev.clientX - rect.left) / size);
-  const ty = Math.floor((ev.clientY - rect.top) / size);
+  const rect = boardEl.getBoundingClientRect();
+  const pxPerCell = tileSize() * (rect.width / boardEl.width);
+  const tx = Math.floor((ev.clientX - rect.left) / pxPerCell);
+  const ty = Math.floor((ev.clientY - rect.top) / pxPerCell);
   if (tx < 0 || ty < 0 || tx >= game.cols || ty >= game.rows) return;
-  if (!game.explored.has(key(tx, ty))) return;
-  const path = pathTo(game.cells, game.player.x, game.player.y, tx, ty);
-  if (path.length > 0) {
-    game.queue = path;
-    Sound.ensure();
+  if (!game.explored.has(cellKey(tx, ty))) return; // only walk to lit ground
+  const route = pathTo(game.cells, game.player.x, game.player.y, tx, ty);
+  if (route.length > 0) {
+    game.queue = route;
+    beeper.wake();
   }
 });
 
@@ -591,7 +614,7 @@ document.querySelectorAll(".dpad button").forEach((btn) => {
 });
 
 function restartLevel() {
-  game.score = game.levelScoreStart;
+  game.score = game.scoreAtLevelStart;
   game.totalSteps -= game.steps;
   loadLevel(game.levelIndex);
 }
@@ -600,26 +623,26 @@ function togglePause() {
   if (game.finished) return;
   if (game.paused) {
     game.paused = false;
-    game.startedAt = performance.now();
-    el.pauseBtn.textContent = "Pause";
+    game.clockStart = performance.now();
+    ui.pauseBtn.textContent = "Pause";
   } else {
     game.paused = true;
-    game.elapsedBeforePause += performance.now() - game.startedAt;
-    el.pauseBtn.textContent = "Resume";
+    game.clockBankedMs += performance.now() - game.clockStart;
+    ui.pauseBtn.textContent = "Resume";
   }
-  draw();
+  paint();
 }
 
 function toggleSound() {
-  Sound.muted = !Sound.muted;
-  el.soundBtn.textContent = Sound.muted ? "Sound: off" : "Sound: on";
+  beeper.muted = !beeper.muted;
+  ui.soundBtn.textContent = beeper.muted ? "Sound: off" : "Sound: on";
 }
 
 document.getElementById("btn-restart").addEventListener("click", restartLevel);
-el.pauseBtn.addEventListener("click", togglePause);
-el.soundBtn.addEventListener("click", toggleSound);
+ui.pauseBtn.addEventListener("click", togglePause);
+ui.soundBtn.addEventListener("click", toggleSound);
 
-el.overlayBtn.addEventListener("click", () => {
+ui.overlayBtn.addEventListener("click", () => {
   if (game.levelIndex === LEVELS.length - 1) {
     game.score = 0;
     game.totalSteps = 0;
@@ -629,24 +652,24 @@ el.overlayBtn.addEventListener("click", () => {
   }
 });
 
-function frame() {
+function tick() {
   if (game.anim && performance.now() - game.anim.t0 >= game.anim.dur) {
     game.anim = null;
     if (game.queue.length > 0 && !game.finished) {
-      const next = game.queue.shift();
-      const dx = next.x - game.player.x;
-      const dy = next.y - game.player.y;
-      const name = Object.keys(DIRS).find((n) => DIRS[n].dx === dx && DIRS[n].dy === dy);
+      const nextCell = game.queue.shift();
+      const dx = nextCell.x - game.player.x;
+      const dy = nextCell.y - game.player.y;
+      const name = Object.keys(HEADINGS).find((n) => HEADINGS[n].dx === dx && HEADINGS[n].dy === dy);
       if (name) tryStep(name);
     }
   }
-  el.time.textContent = fmtTime(elapsedSeconds());
-  draw();
-  requestAnimationFrame(frame);
+  ui.time.textContent = formatClock(runSeconds());
+  paint();
+  requestAnimationFrame(tick);
 }
 
 loadLevel(0);
-requestAnimationFrame(frame);
+requestAnimationFrame(tick);
 
-// A small handle for automated play-testing.
+// Handle for automated play-testing.
 window.__lumen = { game, loadLevel, tryStep, pathTo, LEVELS };
