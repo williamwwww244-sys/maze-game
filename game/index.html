@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen Maze — guide the little robot home</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Lumen Maze</h1>
+        <p>Guide Lumen, the little robot, to the golden EXIT door.</p>
+      </div>
+    </div>
+    <div class="hud" role="status" aria-label="Run statistics">
+      <div class="stat"><span class="stat-label">Level</span><strong id="hud-level">1 / 3</strong></div>
+      <div class="stat"><span class="stat-label">Time</span><strong id="hud-time">0:00.0</strong></div>
+      <div class="stat"><span class="stat-label">Steps</span><strong id="hud-steps">0</strong></div>
+      <div class="stat"><span class="stat-label">Shards</span><strong id="hud-shards">0 / 0</strong></div>
+      <div class="stat"><span class="stat-label">Score</span><strong id="hud-score">0</strong></div>
+    </div>
+  </header>
+
+  <section id="stage">
+    <div id="board-wrap">
+      <canvas id="board" width="720" height="720" aria-label="Maze board"></canvas>
+      <div id="overlay" class="hidden">
+        <div class="overlay-card">
+          <h2 id="overlay-title">Level clear!</h2>
+          <p id="overlay-body"></p>
+          <button id="overlay-btn" type="button">Next level</button>
+        </div>
+      </div>
+    </div>
+
+    <aside id="side">
+      <div class="panel">
+        <h2>Exploration map</h2>
+        <canvas id="minimap" width="220" height="220" aria-label="Exploration map"></canvas>
+        <p class="hint">The map lights up as Lumen explores. Gold marks the EXIT.</p>
+        <div class="meter" aria-hidden="true"><div id="explore-fill"></div></div>
+        <p class="hint"><span id="explore-pct">0%</span> explored</p>
+      </div>
+
+      <div class="panel">
+        <h2>How to play</h2>
+        <ul class="keys">
+          <li><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&larr;</kbd><kbd>&rarr;</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> — move</li>
+          <li>Click any lit cell — Lumen walks there</li>
+          <li><kbd>R</kbd> restart level &middot; <kbd>P</kbd> pause &middot; <kbd>M</kbd> mute</li>
+        </ul>
+        <p class="hint">New ground is worth 10 points, a light shard 50. Finish fast for a time bonus.</p>
+      </div>
+
+      <div class="panel controls">
+        <div class="dpad" aria-label="Direction pad">
+          <span></span><button type="button" data-dir="up" aria-label="Move up">&#9650;</button><span></span>
+          <button type="button" data-dir="left" aria-label="Move left">&#9664;</button>
+          <button type="button" data-dir="down" aria-label="Move down">&#9660;</button>
+          <button type="button" data-dir="right" aria-label="Move right">&#9654;</button>
+        </div>
+        <div class="btn-row">
+          <button id="btn-restart" type="button">Restart</button>
+          <button id="btn-pause" type="button">Pause</button>
+          <button id="btn-sound" type="button">Sound: on</button>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <footer id="foot">
+    <p>Three seeded mazes, no downloads, no network — just a robot, a lamp, and a way out.</p>
+  </footer>
+</main>
+<script type="module" src="maze.js"></script>
+</body>
+</html>
