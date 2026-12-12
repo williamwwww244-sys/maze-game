@@ -23,6 +23,8 @@ const HEADINGS = {
 const HEADING_LIST = Object.values(HEADINGS);
 
 const STEP_MS = 130; // one cell of travel takes this long
+const SPARKLE_MS = 420; // shard sparkle burst lifetime
+const SPARKLE_COUNT = 14; // particles per shard burst
 const POINTS_PER_NEW_CELL = 10;
 const POINTS_PER_SHARD = 50;
 const POINTS_CLEAR = 100;
@@ -222,10 +224,67 @@ const game = {
   paused: false,
   finished: false,
   bumpAt: -1000,
+  sparkles: [],            // live shard-burst particles {x,y,vx,vy,t0,life,r}
 };
 
 function cellKey(x, y) {
   return x + "," + y;
+}
+
+// Burst of short-lived sparkles at a cell centre, fired when a shard is
+// pocketed. Particles drift outward, ease down, and fade over SPARKLE_MS;
+// paintSparkles prunes them once expired so the list never grows unbounded.
+function spawnSparkles(cellX, cellY) {
+  const t0 = performance.now();
+  for (let i = 0; i < SPARKLE_COUNT; i += 1) {
+    const angle = (i / SPARKLE_COUNT) * Math.PI * 2 + Math.random() * 0.35;
+    const speed = 0.35 + Math.random() * 0.75; // cells per lifetime
+    game.sparkles.push({
+      x: cellX + 0.5,
+      y: cellY + 0.5,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 0.15,
+      t0,
+      life: SPARKLE_MS * (0.75 + Math.random() * 0.4),
+      r: 0.05 + Math.random() * 0.05,
+      gold: i % 3 === 0,
+    });
+  }
+}
+
+function paintSparkles(size) {
+  if (game.sparkles.length === 0) return;
+  const now = performance.now();
+  game.sparkles = game.sparkles.filter((p) => now - p.t0 < p.life);
+  boardCtx.save();
+  for (const p of game.sparkles) {
+    const t = (now - p.t0) / p.life; // 0..1
+    const ease = 1 - (1 - t) * (1 - t);
+    const px = (p.x + p.vx * ease) * size;
+    const py = (p.y + p.vy * ease + t * t * 0.18) * size;
+    const alpha = Math.max(0, 1 - t);
+    const radius = Math.max(1, p.r * size * (1 - t * 0.5));
+    boardCtx.globalAlpha = alpha;
+    boardCtx.fillStyle = p.gold ? "#ffc84d" : "#5ee7e0";
+    boardCtx.shadowColor = p.gold ? "#ffc84d" : "#5ee7e0";
+    boardCtx.shadowBlur = 8 * alpha;
+    boardCtx.beginPath();
+    boardCtx.arc(px, py, radius, 0, Math.PI * 2);
+    boardCtx.fill();
+    // Tiny cross glint on the larger, fresher particles.
+    if (t < 0.45 && p.r > 0.075) {
+      boardCtx.strokeStyle = p.gold ? "#ffe9a8" : "#c9fffa";
+      boardCtx.lineWidth = 1.2;
+      const arm = radius * 2.1 * (1 - t);
+      boardCtx.beginPath();
+      boardCtx.moveTo(px - arm, py);
+      boardCtx.lineTo(px + arm, py);
+      boardCtx.moveTo(px, py - arm);
+      boardCtx.lineTo(px, py + arm);
+      boardCtx.stroke();
+    }
+  }
+  boardCtx.restore();
 }
 
 // Light the 3x3 block around a cell. Returns how many cells were new;
@@ -280,6 +339,7 @@ function loadLevel(index) {
   game.explored = new Set();
   game.queue = [];
   game.anim = null;
+  game.sparkles = [];
   game.steps = 0;
   game.shardsGot = 0;
   game.scoreAtLevelStart = game.score;
@@ -347,6 +407,7 @@ function beginStep(nx, ny) {
     game.shardsGot += 1;
     game.score += POINTS_PER_SHARD;
     beeper.chime();
+    spawnSparkles(nx, ny);
   }
   refreshHud();
   if (nx === game.exit.x && ny === game.exit.y) completeLevel();
@@ -440,6 +501,7 @@ function paint() {
   boardCtx.fillRect(0, 0, w, w);
 
   paintRobot(robot, size);
+  paintSparkles(size);
   paintMinimap();
 }
 
@@ -447,7 +509,29 @@ function paintExit(size) {
   const px = game.exit.x * size;
   const py = game.exit.y * size;
   const known = game.explored.has(cellKey(game.exit.x, game.exit.y));
-  const pulse = 0.75 + 0.25 * Math.sin(performance.now() / 280);
+  const now = performance.now();
+  const pulse = 0.75 + 0.25 * Math.sin(now / 280);
+  // Expanding beacon ring so the goal reads from across the board: it grows
+  // from the door's edge to just past the cell, fading as it goes, then
+  // restarts. Two rings half a cycle apart keep it gentle rather than busy.
+  boardCtx.save();
+  for (const offset of [0, 0.5]) {
+    const phase = ((now / 1600) + offset) % 1;
+    const grow = phase * size * 0.34;
+    boardCtx.globalAlpha = (known ? 0.55 : 0.3) * (1 - phase);
+    boardCtx.strokeStyle = "#ffc84d";
+    boardCtx.lineWidth = Math.max(1.5, size * 0.045 * (1 - phase * 0.6));
+    boardCtx.beginPath();
+    boardCtx.roundRect(
+      px + size * 0.1 - grow,
+      py + size * 0.1 - grow,
+      size * 0.8 + grow * 2,
+      size * 0.8 + grow * 2,
+      size * 0.16 + grow * 0.5,
+    );
+    boardCtx.stroke();
+  }
+  boardCtx.restore();
   boardCtx.save();
   boardCtx.globalAlpha = known ? 1 : 0.55 * pulse;
   boardCtx.fillStyle = "#ffc84d";
@@ -499,23 +583,30 @@ function robotCentre(size) {
 function paintRobot(centre, size) {
   const body = size * 0.62;
   const left = centre.cx - body / 2;
-  const top = centre.cy - body / 2 + size * 0.06;
+  // Gentle idle bob: only while standing still, so travel stays crisp.
+  // The body rises a touch and the antenna lamp bobs a little further,
+  // with its glow breathing in time.
+  const now = performance.now();
+  const idle = game.anim ? 0 : Math.sin(now / 380);
+  const bob = idle * size * 0.018;
+  const lampBob = idle * size * 0.035;
+  const top = centre.cy - body / 2 + size * 0.06 - bob;
   boardCtx.save();
-  if (performance.now() - game.bumpAt < 140) {
-    boardCtx.translate(Math.sin(performance.now() / 18) * 1.6, 0);
+  if (now - game.bumpAt < 140) {
+    boardCtx.translate(Math.sin(now / 18) * 1.6, 0);
   }
   // Antenna stalk and its gold lamp.
   boardCtx.strokeStyle = "#9db0d8";
   boardCtx.lineWidth = Math.max(2, size * 0.05);
   boardCtx.beginPath();
   boardCtx.moveTo(centre.cx, top);
-  boardCtx.lineTo(centre.cx, top - size * 0.2);
+  boardCtx.lineTo(centre.cx, top - size * 0.2 - lampBob);
   boardCtx.stroke();
   boardCtx.fillStyle = "#ffc84d";
   boardCtx.shadowColor = "#ffc84d";
-  boardCtx.shadowBlur = 10;
+  boardCtx.shadowBlur = 10 + idle * 3;
   boardCtx.beginPath();
-  boardCtx.arc(centre.cx, top - size * 0.24, size * 0.09, 0, Math.PI * 2);
+  boardCtx.arc(centre.cx, top - size * 0.24 - lampBob, size * (0.09 + idle * 0.006), 0, Math.PI * 2);
   boardCtx.fill();
   boardCtx.shadowBlur = 0;
   // Rounded-square teal head.
@@ -672,4 +763,4 @@ loadLevel(0);
 requestAnimationFrame(tick);
 
 // Handle for automated play-testing.
-window.__lumen = { game, loadLevel, tryStep, pathTo, LEVELS };
+window.__lumen = { game, loadLevel, tryStep, pathTo, LEVELS, spawnSparkles };
