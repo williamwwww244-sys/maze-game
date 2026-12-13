@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/williamwwww244-sys/maze-game/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 [![reward](https://make.fun/badge/best-maze-game-20261212-1200/williamwwww244-sys/maze-game/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 
-Entered for the [make.fun](https://make.fun) best-maze-game bounty. Lumen Maze is a small browser game about Lumen, a teal robot with a lamp on its antenna, who has to find the golden EXIT door in three seeded mazes (15×15, 21×21, 27×27). The ground around the robot lights up as it walks, a side map fills in with everything explored, light shards reward detours, and every run is timed and step-counted. The whole game is static files with synthesised WebAudio sounds — no downloads and no network requests.
+**Lumen Maze** — guide Lumen, a little teal robot with a lamp on its antenna, through five glowing themed mazes (Dawn, Deep Sea, Ember, Violet, Aurora; 15×15 up to 35×35) to the golden EXIT door. Move with the keyboard, a click, or the on-screen pad; the ground lights up as you walk, a side map fills in with everything explored, and light shards (+50) reward detours. Every level is timed against par and rated with stars for speed plus shards — clear all five to unlock endless mode, where the maze keeps growing. Static files only, synthesised WebAudio sounds, zero network requests.
 
 ## Run it
 
@@ -19,7 +19,7 @@ To produce the hand-in bundle, run `node main.ts` (Node 22): it copies `game/` a
 
 - Move with the arrow keys or WASD, or tap the on-screen direction pad.
 - Click any lit cell and Lumen walks the shortest route there.
-- Newly explored cells score 10 points, light shards 50; clearing a level adds 100 plus 5 points per second under par (75s / 120s / 180s).
+- Newly explored cells score 10 points, light shards 50; clearing a level adds 100 plus 5 points per second under par (75s / 120s / 180s / 230s / 290s), and earns 1–3 stars from your time and shards. After level 5, endless mode keeps generating bigger mazes.
 - `R` restarts the level, `P` pauses, `M` toggles sound.
 
 ---

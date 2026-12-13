@@ -7,11 +7,21 @@
 // in size; everything is drawn and sounded locally, no assets, no network.
 
 // Level table: grid size, generation seed, shard count, par time in seconds.
+const THEMES = {
+  dawn:   { name: "Dawn",    bg: "#171326", lit: "#3a2c50", dark: "#211a38", wall: "#e8a87c", wallDim: "#57406e", accent: "#ffd9a0" },
+  deepsea:{ name: "Deep Sea",bg: "#0d1526", lit: "#243763", dark: "#141f38", wall: "#82a8ff", wallDim: "#2c406e", accent: "#5ee7e0" },
+  ember:  { name: "Ember",   bg: "#1c0f10", lit: "#4a2320", dark: "#2b1517", wall: "#ff9a5c", wallDim: "#6e342c", accent: "#ffb37a" },
+  violet: { name: "Violet",  bg: "#140f26", lit: "#372a63", dark: "#201839", wall: "#b79aff", wallDim: "#4a3a7d", accent: "#d3b8ff" },
+  aurora: { name: "Aurora",  bg: "#0a1a1c", lit: "#1d4a44", dark: "#122e30", wall: "#6ff2c8", wallDim: "#2c6659", accent: "#a8ffd9" },
+};
 const LEVELS = [
-  { cols: 15, rows: 15, seed: 20261212, shards: 5, par: 75 },
-  { cols: 21, rows: 21, seed: 77031, shards: 8, par: 120 },
-  { cols: 27, rows: 27, seed: 424242, shards: 11, par: 180 },
+  { cols: 15, rows: 15, seed: 20261212, shards: 5, par: 75, theme: "dawn", title: "First Light" },
+  { cols: 21, rows: 21, seed: 77031, shards: 8, par: 120, theme: "deepsea", title: "Deep Glow" },
+  { cols: 27, rows: 27, seed: 424242, shards: 11, par: 180, theme: "ember", title: "Heart of the Maze" },
+  { cols: 31, rows: 31, seed: 135711, shards: 13, par: 230, theme: "violet", title: "Violet Deep" },
+  { cols: 35, rows: 35, seed: 987654, shards: 15, par: 290, theme: "aurora", title: "Aurora Summit" },
 ];
+const SHOT_MODE = new URLSearchParams(location.search).has("shots");
 
 // Walls are stored as a bitmask per cell: 1 north, 2 east, 4 south, 8 west.
 const HEADINGS = {
@@ -201,6 +211,13 @@ const ui = {
   overlayBtn: document.getElementById("overlay-btn"),
   pauseBtn: document.getElementById("btn-pause"),
   soundBtn: document.getElementById("btn-sound"),
+  titleScreen: document.getElementById("title-screen"),
+  startBtn: document.getElementById("btn-start"),
+  hint: document.getElementById("hint"),
+  hintText: document.getElementById("hint-text"),
+  hintClose: document.getElementById("hint-close"),
+  overlayBtn2: document.getElementById("overlay-btn2"),
+  themeLabel: document.getElementById("hud-theme"),
 };
 
 const game = {
@@ -225,6 +242,13 @@ const game = {
   finished: false,
   bumpAt: -1000,
   sparkles: [],            // live shard-burst particles {x,y,vx,vy,t0,life,r}
+  floaters: [],            // rising "+50" texts {x,y,text,t0}
+  spec: LEVELS[0],
+  endless: false,
+  endlessRound: 0,
+  started: false,
+  hintDone: false,
+  happyUntil: 0,
 };
 
 function cellKey(x, y) {
@@ -306,7 +330,12 @@ function lightAround(cx, cy, opening = false) {
 }
 
 function loadLevel(index) {
-  const spec = LEVELS[index];
+  loadSpec(LEVELS[index], index);
+}
+
+function loadSpec(spec, index) {
+  game.spec = spec;
+  game.endless = index === -1;
   const roll = seededRandom(spec.seed);
   game.levelIndex = index;
   game.cols = spec.cols;
@@ -350,12 +379,39 @@ function loadLevel(index) {
   ui.pauseBtn.textContent = "Pause";
   ui.overlay.classList.add("hidden");
   lightAround(0, 0, true);
+  game.floaters = [];
+  ui.overlayBtn2.classList.add("hidden");
+  ui.themeLabel.textContent = THEMES[spec.theme].name + " · " + spec.title;
   refreshHud();
+  updateHint();
   paint();
 }
 
+function startEndless() {
+  game.endlessRound += 1;
+  const r = game.endlessRound;
+  const size = Math.min(41, 27 + r * 2);
+  const themeKeys = Object.keys(THEMES);
+  loadSpec({
+    cols: size, rows: size, seed: (900001 + r * 7919) >>> 0,
+    shards: 11 + r, par: 180 + r * 25,
+    theme: themeKeys[(r - 1) % themeKeys.length], title: "Endless " + r,
+  }, -1);
+}
+
+function updateHint() {
+  if (SHOT_MODE || game.hintDone || game.levelIndex !== 0 || game.endless || !game.started) {
+    ui.hint.classList.add("hidden");
+    return;
+  }
+  ui.hint.classList.remove("hidden");
+  if (game.steps < 1) ui.hintText.textContent = "Step 1 of 3 — Move with arrow keys / WASD, or click a lit square.";
+  else if (game.shardsGot < 1) ui.hintText.textContent = "Step 2 of 3 — Pocket a glowing light shard for +50 (detours pay!).";
+  else ui.hintText.textContent = "Step 3 of 3 — Reach the golden EXIT door to clear the level.";
+}
+
 function runSeconds() {
-  const live = game.paused || game.finished ? 0 : performance.now() - game.clockStart;
+  const live = !game.started || game.paused || game.finished ? 0 : performance.now() - game.clockStart;
   return (game.clockBankedMs + live) / 1000;
 }
 
@@ -366,7 +422,7 @@ function formatClock(totalSeconds) {
 }
 
 function refreshHud() {
-  ui.level.textContent = (game.levelIndex + 1) + " / " + LEVELS.length;
+  ui.level.textContent = game.endless ? "∞ " + game.endlessRound : (game.levelIndex + 1) + " / " + LEVELS.length;
   ui.steps.textContent = String(game.steps);
   ui.shards.textContent = game.shardsGot + " / " + (game.shards.size + game.shardsGot);
   ui.score.textContent = String(game.score);
@@ -378,7 +434,7 @@ function refreshHud() {
 // Attempt one step in a named direction. A step whose animation has already
 // run its full duration no longer blocks the next one.
 function tryStep(name) {
-  if (game.paused || game.finished) return;
+  if (!game.started || game.paused || game.finished) return;
   if (game.anim && performance.now() - game.anim.t0 >= game.anim.dur) game.anim = null;
   if (game.anim) return;
   const h = HEADINGS[name];
@@ -408,8 +464,11 @@ function beginStep(nx, ny) {
     game.score += POINTS_PER_SHARD;
     beeper.chime();
     spawnSparkles(nx, ny);
+    game.floaters.push({ x: nx + 0.5, y: ny + 0.3, text: "+" + POINTS_PER_SHARD, t0: performance.now() });
+    game.happyUntil = performance.now() + 900;
   }
   refreshHud();
+  updateHint();
   if (nx === game.exit.x && ny === game.exit.y) completeLevel();
 }
 
@@ -417,28 +476,50 @@ function completeLevel() {
   game.clockBankedMs += performance.now() - game.clockStart;
   game.finished = true;
   const secs = runSeconds();
-  const par = LEVELS[game.levelIndex].par;
+  const par = game.spec.par;
   const timeBonus = Math.max(0, Math.round((par - secs) * POINTS_PER_SECOND_UNDER_PAR));
   game.score += POINTS_CLEAR + timeBonus;
   refreshHud();
-  const isFinal = game.levelIndex === LEVELS.length - 1;
-  if (isFinal) {
+  const shardsTotal = game.shards.size + game.shardsGot;
+  const stars = (secs <= par && game.shardsGot >= Math.ceil(shardsTotal * 0.6)) ? 3
+    : (secs <= par * 1.4 || game.shardsGot >= Math.ceil(shardsTotal / 2)) ? 2 : 1;
+  const starLine = "★".repeat(stars) + "☆".repeat(3 - stars) + "  (" + stars + " star" + (stars > 1 ? "s" : "") + ": time + shards)";
+  game.floaters.push({ x: game.exit.x + 0.5, y: game.exit.y + 0.2, text: "+" + (POINTS_CLEAR + timeBonus), t0: performance.now() });
+  game.happyUntil = performance.now() + 1600;
+  const isFinal = !game.endless && game.levelIndex === LEVELS.length - 1;
+  if (game.endless) {
+    beeper.triumph();
+    ui.overlayTitle.textContent = "Endless " + game.endlessRound + " clear!";
+    ui.overlayBody.textContent =
+      starLine + "\n" +
+      "Time " + formatClock(secs) + " · steps " + game.steps + " · shards " + game.shardsGot + "/" + shardsTotal + "\n" +
+      "Score so far: " + game.score + " — the maze grows again…";
+    ui.overlayBtn.textContent = "Next endless maze";
+    ui.overlayBtn2.textContent = "Back to level 1";
+    ui.overlayBtn2.classList.remove("hidden");
+  } else if (isFinal) {
     beeper.triumph();
     ui.overlayTitle.textContent = "You made it home!";
     ui.overlayBody.textContent =
+      starLine + "\n" +
       "Lumen cleared all " + LEVELS.length + " mazes.\n" +
       "Final score " + game.score + " · total steps " + game.totalSteps + "\n" +
       "Last level: " + formatClock(secs) + " (time bonus +" + timeBonus + ")";
     ui.overlayBtn.textContent = "Play again";
+    ui.overlayBtn2.textContent = "Endless mode ∞";
+    ui.overlayBtn2.classList.remove("hidden");
   } else {
     beeper.fanfare();
     ui.overlayTitle.textContent = "Level " + (game.levelIndex + 1) + " clear!";
     ui.overlayBody.textContent =
-      "Time " + formatClock(secs) + " · steps " + game.steps + " · shards " + game.shardsGot + "\n" +
+      starLine + "\n" +
+      "Time " + formatClock(secs) + " · steps " + game.steps + " · shards " + game.shardsGot + "/" + shardsTotal + "\n" +
       "Clear bonus +" + POINTS_CLEAR + " · time bonus +" + timeBonus + "\n" +
       "Score so far: " + game.score;
     ui.overlayBtn.textContent = "Next level";
   }
+  game.hintDone = true;
+  updateHint();
   ui.overlay.classList.remove("hidden");
   paint();
 }
@@ -455,12 +536,13 @@ function paint() {
   const size = tileSize();
   const w = boardEl.width;
   boardCtx.clearRect(0, 0, w, w);
-  boardCtx.fillStyle = "#0d1526";
+  const theme = THEMES[game.spec.theme];
+  boardCtx.fillStyle = theme.bg;
   boardCtx.fillRect(0, 0, w, w);
 
   for (let y = 0; y < game.rows; y += 1) {
     for (let x = 0; x < game.cols; x += 1) {
-      boardCtx.fillStyle = game.explored.has(cellKey(x, y)) ? "#243763" : "#141f38";
+      boardCtx.fillStyle = game.explored.has(cellKey(x, y)) ? theme.lit : theme.dark;
       boardCtx.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
     }
   }
@@ -476,7 +558,7 @@ function paint() {
   boardCtx.lineWidth = Math.max(2, size * 0.09);
   boardCtx.lineCap = "round";
   for (const bright of [false, true]) {
-    boardCtx.strokeStyle = bright ? "#82a8ff" : "#2c406e";
+    boardCtx.strokeStyle = bright ? theme.wall : theme.wallDim;
     boardCtx.beginPath();
     for (let y = 0; y < game.rows; y += 1) {
       for (let x = 0; x < game.cols; x += 1) {
@@ -502,7 +584,27 @@ function paint() {
 
   paintRobot(robot, size);
   paintSparkles(size);
+  paintFloaters(size);
   paintMinimap();
+}
+
+function paintFloaters(size) {
+  if (game.floaters.length === 0) return;
+  const now = performance.now();
+  game.floaters = game.floaters.filter((f) => now - f.t0 < 1100);
+  boardCtx.save();
+  boardCtx.textAlign = "center";
+  boardCtx.textBaseline = "middle";
+  for (const f of game.floaters) {
+    const t = (now - f.t0) / 1100;
+    boardCtx.globalAlpha = Math.max(0, 1 - t * t);
+    boardCtx.font = "800 " + Math.max(13, size * 0.55) + 'px "Segoe UI", Arial, sans-serif';
+    boardCtx.fillStyle = "#ffd75e";
+    boardCtx.shadowColor = "#ffc84d";
+    boardCtx.shadowBlur = 10;
+    boardCtx.fillText(f.text, f.x * size, (f.y - t * 0.9) * size);
+  }
+  boardCtx.restore();
 }
 
 function paintExit(size) {
@@ -514,6 +616,14 @@ function paintExit(size) {
   // Expanding beacon ring so the goal reads from across the board: it grows
   // from the door's edge to just past the cell, fading as it goes, then
   // restarts. Two rings half a cycle apart keep it gentle rather than busy.
+  boardCtx.save();
+  const haloR = size * (1.1 + 0.25 * Math.sin(now / 280));
+  const halo = boardCtx.createRadialGradient(px + size / 2, py + size / 2, size * 0.2, px + size / 2, py + size / 2, haloR);
+  halo.addColorStop(0, "rgba(255, 200, 77, 0.30)");
+  halo.addColorStop(1, "rgba(255, 200, 77, 0)");
+  boardCtx.fillStyle = halo;
+  boardCtx.fillRect(px + size / 2 - haloR, py + size / 2 - haloR, haloR * 2, haloR * 2);
+  boardCtx.restore();
   boardCtx.save();
   for (const offset of [0, 0.5]) {
     const phase = ((now / 1600) + offset) % 1;
@@ -573,7 +683,7 @@ function robotCentre(size) {
   let gy = game.player.y;
   if (game.anim) {
     const t = Math.min(1, (performance.now() - game.anim.t0) / game.anim.dur);
-    const eased = t * (2 - t);
+    const eased = t * t * (3 - 2 * t); // smoothstep: gentle start and landing
     gx = game.anim.fromX + (game.anim.toX - game.anim.fromX) * eased;
     gy = game.anim.fromY + (game.anim.toY - game.anim.fromY) * eased;
   }
@@ -621,16 +731,40 @@ function paintRobot(centre, size) {
   const gaze = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[game.player.facing];
   const gx = gaze[0] * size * 0.05;
   const gy = gaze[1] * size * 0.04;
+  const happy = now < game.happyUntil;
+  const blinking = !game.anim && !happy && (now % 3400) < 130;
+  boardCtx.strokeStyle = "#0a1020";
   boardCtx.fillStyle = "#0a1020";
+  boardCtx.lineWidth = Math.max(1.5, size * 0.035);
   for (const side of [-1, 1]) {
-    boardCtx.beginPath();
-    boardCtx.arc(centre.cx + side * size * 0.14 + gx, top + body * 0.42 + gy, size * 0.055, 0, Math.PI * 2);
-    boardCtx.fill();
+    const ex = centre.cx + side * size * 0.14 + gx;
+    const ey = top + body * 0.42 + gy;
+    if (happy) { // ^ ^ eyes
+      boardCtx.beginPath();
+      boardCtx.arc(ex, ey + size * 0.03, size * 0.06, Math.PI * 1.05, Math.PI * 1.95);
+      boardCtx.stroke();
+    } else if (blinking) { // closed lids
+      boardCtx.beginPath();
+      boardCtx.moveTo(ex - size * 0.05, ey);
+      boardCtx.lineTo(ex + size * 0.05, ey);
+      boardCtx.stroke();
+    } else {
+      boardCtx.beginPath();
+      boardCtx.arc(ex, ey, size * 0.055, 0, Math.PI * 2);
+      boardCtx.fill();
+    }
+  }
+  if (happy) { // rosy cheeks
+    boardCtx.fillStyle = "rgba(255, 140, 140, 0.55)";
+    for (const side of [-1, 1]) {
+      boardCtx.beginPath();
+      boardCtx.arc(centre.cx + side * size * 0.22 + gx, top + body * 0.56 + gy, size * 0.045, 0, Math.PI * 2);
+      boardCtx.fill();
+    }
   }
   boardCtx.strokeStyle = "#0a1020";
-  boardCtx.lineWidth = Math.max(1.5, size * 0.035);
   boardCtx.beginPath();
-  boardCtx.arc(centre.cx + gx, top + body * 0.58 + gy, size * 0.11, 0.15 * Math.PI, 0.85 * Math.PI);
+  boardCtx.arc(centre.cx + gx, top + body * (happy ? 0.54 : 0.58) + gy, size * (happy ? 0.14 : 0.11), 0.15 * Math.PI, 0.85 * Math.PI);
   boardCtx.stroke();
   boardCtx.restore();
 }
@@ -683,13 +817,13 @@ window.addEventListener("keydown", (ev) => {
 });
 
 boardEl.addEventListener("click", (ev) => {
-  if (game.paused || game.finished) return;
+  if (!game.started || game.paused || game.finished) return;
   const rect = boardEl.getBoundingClientRect();
   const pxPerCell = tileSize() * (rect.width / boardEl.width);
   const tx = Math.floor((ev.clientX - rect.left) / pxPerCell);
   const ty = Math.floor((ev.clientY - rect.top) / pxPerCell);
   if (tx < 0 || ty < 0 || tx >= game.cols || ty >= game.rows) return;
-  if (!game.explored.has(cellKey(tx, ty))) return; // only walk to lit ground
+  // any cell works: Lumen walks the shortest route, lighting the way
   const route = pathTo(game.cells, game.player.x, game.player.y, tx, ty);
   if (route.length > 0) {
     game.queue = route;
@@ -707,7 +841,8 @@ document.querySelectorAll(".dpad button").forEach((btn) => {
 function restartLevel() {
   game.score = game.scoreAtLevelStart;
   game.totalSteps -= game.steps;
-  loadLevel(game.levelIndex);
+  if (game.endless) loadSpec(game.spec, -1);
+  else loadLevel(game.levelIndex);
 }
 
 function togglePause() {
@@ -734,18 +869,44 @@ ui.pauseBtn.addEventListener("click", togglePause);
 ui.soundBtn.addEventListener("click", toggleSound);
 
 ui.overlayBtn.addEventListener("click", () => {
-  if (game.levelIndex === LEVELS.length - 1) {
+  if (game.endless) {
+    startEndless();
+  } else if (game.levelIndex === LEVELS.length - 1) {
     game.score = 0;
     game.totalSteps = 0;
+    game.endlessRound = 0;
     loadLevel(0);
   } else {
     loadLevel(game.levelIndex + 1);
   }
 });
 
+ui.overlayBtn2.addEventListener("click", () => {
+  if (game.endless) {
+    game.score = 0;
+    game.totalSteps = 0;
+    game.endlessRound = 0;
+    loadLevel(0);
+  } else {
+    startEndless();
+  }
+});
+
+function beginGame() {
+  game.started = true;
+  ui.titleScreen.classList.add("hidden");
+  game.clockStart = performance.now();
+  game.clockBankedMs = 0;
+  beeper.wake();
+  updateHint();
+  paint();
+}
+ui.startBtn.addEventListener("click", beginGame);
+ui.hintClose.addEventListener("click", () => { game.hintDone = true; updateHint(); });
+
 function tick() {
-  if (game.anim && performance.now() - game.anim.t0 >= game.anim.dur) {
-    game.anim = null;
+  if (game.anim && performance.now() - game.anim.t0 >= game.anim.dur) game.anim = null;
+  if (!game.anim) {
     if (game.queue.length > 0 && !game.finished) {
       const nextCell = game.queue.shift();
       const dx = nextCell.x - game.player.x;
@@ -760,7 +921,8 @@ function tick() {
 }
 
 loadLevel(0);
+if (SHOT_MODE) beginGame();
 requestAnimationFrame(tick);
 
 // Handle for automated play-testing.
-window.__lumen = { game, loadLevel, tryStep, pathTo, LEVELS, spawnSparkles };
+window.__lumen = { game, loadLevel, tryStep, pathTo, LEVELS, spawnSparkles, beginGame, startEndless };

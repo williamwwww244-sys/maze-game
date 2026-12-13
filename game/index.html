@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lumen Maze — help the little robot find the EXIT</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,11 +14,12 @@
       <div class="bot-badge" aria-hidden="true"><span class="lamp-dot"></span></div>
       <div>
         <h1>Lumen Maze</h1>
-        <p class="tagline">A teal robot, a glowing lamp, three mazes, one golden door.</p>
+        <p class="tagline">A teal robot, a glowing lamp, five themed mazes — then endless mode.</p>
       </div>
     </div>
     <dl class="scoreboard" aria-label="Run statistics">
-      <div class="cell"><dt>Level</dt><dd id="hud-level">1 / 3</dd></div>
+      <div class="cell"><dt>Level</dt><dd id="hud-level">1 / 5</dd></div>
+      <div class="cell"><dt>Theme</dt><dd id="hud-theme">Dawn</dd></div>
       <div class="cell"><dt>Time</dt><dd id="hud-time">0:00.0</dd></div>
       <div class="cell"><dt>Steps</dt><dd id="hud-steps">0</dd></div>
       <div class="cell"><dt>Shards</dt><dd id="hud-shards">0 / 0</dd></div>
@@ -28,11 +30,26 @@
   <div class="layout">
     <div class="board-holder">
       <canvas id="board" width="720" height="720" aria-label="Maze board"></canvas>
+      <div id="hint" class="hidden"><span id="hint-text"></span><button id="hint-close" type="button" aria-label="Dismiss hint">×</button></div>
+      <div id="title-screen">
+        <div class="card title-card">
+          <h2>LUMEN MAZE</h2>
+          <p class="pitch">Guide Lumen the little robot through five glowing mazes to the golden EXIT — pocket light shards, beat par, earn 3 stars, then take on endless mode.</p>
+          <ol class="steps">
+            <li><b>Move</b> — arrow keys / WASD, click any square, or the pad</li>
+            <li><b>Collect</b> — light shards are +50, fresh ground +10</li>
+            <li><b>Escape</b> — reach the golden EXIT; faster + more shards = more stars</li>
+          </ol>
+          <button id="btn-start" type="button">▶ Start level 1 · Dawn</button>
+          <p class="note">5 themed mazes: Dawn · Deep Sea · Ember · Violet · Aurora, then endless ∞</p>
+        </div>
+      </div>
       <div id="overlay" class="hidden">
         <div class="card">
           <h2 id="overlay-title">Level clear!</h2>
           <p id="overlay-body"></p>
           <button id="overlay-btn" type="button">Next level</button>
+          <button id="overlay-btn2" type="button" class="hidden secondary">Endless mode ∞</button>
         </div>
       </div>
     </div>
@@ -49,7 +66,9 @@
         <h2>Controls</h2>
         <ul class="help">
           <li>Arrow keys or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> steer Lumen</li>
-          <li>Click a lit square and Lumen walks the shortest way there</li>
+          <li>Clear a level fast with shards for a 3-star rating</li>
+          <li>Beat all 5 mazes to unlock endless mode ∞</li>
+          <li>Click any square and Lumen walks the shortest way there</li>
           <li><kbd>R</kbd> restart &middot; <kbd>P</kbd> pause &middot; <kbd>M</kbd> sound</li>
         </ul>
         <p class="note">Fresh ground: 10 pts. Light shard: 50 pts. Beat par for a time bonus.</p>
