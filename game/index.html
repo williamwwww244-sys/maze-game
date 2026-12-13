@@ -14,11 +14,11 @@
       <div class="bot-badge" aria-hidden="true"><span class="lamp-dot"></span></div>
       <div>
         <h1>Lumen Maze</h1>
-        <p class="tagline">A teal robot, a glowing lamp, five themed mazes — then endless mode.</p>
+        <p class="tagline">A round little robot, a twinkling star lamp, seven pastel mazes — then endless mode.</p>
       </div>
     </div>
     <dl class="scoreboard" aria-label="Run statistics">
-      <div class="cell"><dt>Level</dt><dd id="hud-level">1 / 5</dd></div>
+      <div class="cell"><dt>Level</dt><dd id="hud-level">1 / 7</dd></div>
       <div class="cell"><dt>Theme</dt><dd id="hud-theme">Dawn</dd></div>
       <div class="cell"><dt>Time</dt><dd id="hud-time">0:00.0</dd></div>
       <div class="cell"><dt>Steps</dt><dd id="hud-steps">0</dd></div>
@@ -34,14 +34,27 @@
       <div id="title-screen">
         <div class="card title-card">
           <h2>LUMEN MAZE</h2>
-          <p class="pitch">Guide Lumen the little robot through five glowing mazes to the golden EXIT — pocket light shards, beat par, earn 3 stars, then take on endless mode.</p>
+          <p class="pitch">Guide Lumen the round little robot through seven pastel mazes to the golden EXIT — pocket star shards, chain combos for ripples and happy faces, beat par, earn 3 stars, then take on endless mode.</p>
           <ol class="steps">
             <li><b>Move</b> — arrow keys / WASD, click any square, or the pad</li>
-            <li><b>Collect</b> — light shards are +50, fresh ground +10</li>
+            <li><b>Collect</b> — star shards are +50 (chain them for combo bonuses!), fresh ground +10</li>
             <li><b>Escape</b> — reach the golden EXIT; faster + more shards = more stars</li>
           </ol>
-          <button id="btn-start" type="button">▶ Start level 1 · Dawn</button>
-          <p class="note">5 themed mazes: Dawn · Deep Sea · Ember · Violet · Aurora, then endless ∞</p>
+          <div class="pick-row" role="group" aria-label="Difficulty">
+            <button id="diff-cozy" type="button" class="pick picked">🌸 Cozy<small>Classic stroll · full lamplight</small></button>
+            <button id="diff-challenge" type="button" class="pick">⭐ Challenge<small>Thick fog · tighter par · patrol guard!</small></button>
+          </div>
+          <div class="pick-row levels" id="level-pick" role="group" aria-label="Start level">
+            <button type="button" data-level="0" class="pick picked">1</button>
+            <button type="button" data-level="1" class="pick">2</button>
+            <button type="button" data-level="2" class="pick">3</button>
+            <button type="button" data-level="3" class="pick">4</button>
+            <button type="button" data-level="4" class="pick">5</button>
+            <button type="button" data-level="5" class="pick">6</button>
+            <button type="button" data-level="6" class="pick">7</button>
+          </div>
+          <button id="btn-start" type="button">▶ Start level 1 · Peach Dawn 🌸</button>
+          <p class="note">7 pastel mazes: Peach Dawn · Bubble Sea · Berry Jam · Lavender Milk · Mint Soda · Lemon Drop · Sakura Milk, then endless ∞</p>
         </div>
       </div>
       <div id="overlay" class="hidden">
@@ -59,19 +72,21 @@
         <h2>Map so far</h2>
         <canvas id="minimap" width="220" height="220" aria-label="Exploration map"></canvas>
         <div class="bar" aria-hidden="true"><div id="explore-fill"></div></div>
-        <p class="note"><span id="explore-pct">0%</span> of this maze explored. Gold is the EXIT.</p>
+        <p class="note"><span id="explore-pct">0%</span> of this maze explored. Gold is the EXIT, purple is the Challenge guard.</p>
       </section>
 
       <section class="box">
         <h2>Controls</h2>
         <ul class="help">
           <li>Arrow keys or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> steer Lumen</li>
+          <li>Chain star shards quickly: combo ripples, bonus points, starry eyes!</li>
           <li>Clear a level fast with shards for a 3-star rating</li>
-          <li>Beat all 5 mazes to unlock endless mode ∞</li>
+          <li>Beat all 7 mazes to unlock endless mode ∞</li>
+          <li>⭐ Challenge: thicker fog, par 25% tighter, and a sleepy patrol guard — boop it aside for +5, but if it walks into Lumen, Lumen goes back to the start (-30)</li>
           <li>Click any square and Lumen walks the shortest way there</li>
           <li><kbd>R</kbd> restart &middot; <kbd>P</kbd> pause &middot; <kbd>M</kbd> sound</li>
         </ul>
-        <p class="note">Fresh ground: 10 pts. Light shard: 50 pts. Beat par for a time bonus.</p>
+        <p class="note">Fresh ground: 10 pts. Star shard: 50 pts + combo bonus. Beat par for a time bonus; Challenge clears pay +50 extra.</p>
       </section>
 
       <section class="box pad-box">
